@@ -1,7 +1,7 @@
 defmodule Bloccs.Web.MixProject do
   use Mix.Project
 
-  @version "0.3.0"
+  @version "0.4.0"
   @source_url "https://github.com/Bloccs/bloccs_web"
 
   def project do
@@ -43,6 +43,9 @@ defmodule Bloccs.Web.MixProject do
       # panel). 0.8.0 adds the node view's `reply` flag + per-axis `effect_detail`
       # (DB scopes / HTTP hosts) the topology renders, and 0.6/0.7's
       # request/response (`[:bloccs, :request, *]` telemetry + `Collector.stats/0`).
+      # 0.11 adds the node view's `lint` field (capability-linter status) that the
+      # topology inspector surfaces as a caveat on opted-out nodes — the badge
+      # degrades silently on older bloccs, so the floor stays `~> 0.8`.
       # For local dev against an unreleased bloccs, override with a path
       # dep: {:bloccs, path: "../bloccs"}
       {:bloccs, "~> 0.8"},

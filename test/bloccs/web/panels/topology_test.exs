@@ -63,6 +63,29 @@ defmodule Bloccs.Web.Panels.TopologyTest do
     end
   end
 
+  describe "lint_warning/1" do
+    alias Bloccs.Web.Panels.Topology
+
+    test "a fully-enforced node has no caveat" do
+      assert Topology.lint_warning(%{lint: %{enforced: true, allow: []}}) == nil
+    end
+
+    test "an opted-out node warns it can bypass declared effects" do
+      msg = Topology.lint_warning(%{lint: %{enforced: false, allow: []}})
+      assert msg =~ "linter off"
+      assert msg =~ "read its code"
+    end
+
+    test "an allow-listed exception is surfaced" do
+      msg = Topology.lint_warning(%{lint: %{enforced: true, allow: ["My.Vetted.Lib"]}})
+      assert msg == "linter allows: My.Vetted.Lib"
+    end
+
+    test "silent for an introspect view predating the lint field (bloccs < 0.11)" do
+      assert Topology.lint_warning(%{kind: :transform}) == nil
+    end
+  end
+
   describe "node inspector (render/1)" do
     alias Bloccs.Web.Panels.Topology
 
@@ -121,6 +144,57 @@ defmodule Bloccs.Web.Panels.TopologyTest do
       assert html =~ "events:insert"
       assert html =~ "api.x"
       assert html =~ "GET"
+    end
+
+    test "renders the lint caveat for a node that opted out of the linter" do
+      opted_out = Map.put(reply_node(), :lint, %{enforced: false, allow: []})
+
+      network =
+        struct(Bloccs.Introspect.Network, %{
+          id: :demo,
+          version: "0.1.0",
+          supervisor: __MODULE__,
+          started_at: 0,
+          nodes: [opted_out],
+          edges: [],
+          expose: %{in: %{}, out: %{}},
+          supervision: %{strategy: :one_for_one, max_restarts: 3, max_seconds: 5}
+        })
+
+      html =
+        render_component(&Topology.render/1,
+          network: network,
+          base_path: "/bloccs",
+          selected: "pay"
+        )
+
+      assert html =~ "⚠ lint"
+      assert html =~ "linter off"
+    end
+
+    test "renders no lint caveat for a fully-enforced node" do
+      enforced = Map.put(reply_node(), :lint, %{enforced: true, allow: []})
+
+      network =
+        struct(Bloccs.Introspect.Network, %{
+          id: :demo,
+          version: "0.1.0",
+          supervisor: __MODULE__,
+          started_at: 0,
+          nodes: [enforced],
+          edges: [],
+          expose: %{in: %{}, out: %{}},
+          supervision: %{strategy: :one_for_one, max_restarts: 3, max_seconds: 5}
+        })
+
+      html =
+        render_component(&Topology.render/1,
+          network: network,
+          base_path: "/bloccs",
+          selected: "pay"
+        )
+
+      refute html =~ "⚠ lint"
     end
   end
 

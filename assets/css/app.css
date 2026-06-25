@@ -360,6 +360,15 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   letter-spacing: 0.03em;
   font-size: 0.7rem;
 }
+.bloccs-chip--warn {
+  margin: 0 0.3rem 0.3rem 0;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 0.7rem;
+}
+.bloccs-lintrow { margin-top: 0.35rem; align-items: baseline; }
 
 .bloccs-coderef { margin-bottom: 0.5rem; }
 .bloccs-coderef__l {

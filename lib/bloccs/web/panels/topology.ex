@@ -151,6 +151,10 @@ defmodule Bloccs.Web.Panels.Topology do
       <span :if={@node.effects == []} class="bloccs-muted bloccs-ins__pure">
         pure — no declared effects
       </span>
+      <div :if={lint_warning(@node)} class="bloccs-fxrow bloccs-lintrow">
+        <span class="bloccs-chip bloccs-chip--warn">⚠ lint</span>
+        <span class="bloccs-muted">{lint_warning(@node)}</span>
+      </div>
     </.section>
 
     <.section :if={@contract} title="Code">
@@ -295,6 +299,32 @@ defmodule Bloccs.Web.Panels.Topology do
       %{allow: allow} -> List.wrap(allow)
       mode when is_binary(mode) -> [mode]
       _ -> []
+    end
+  end
+
+  @doc """
+  A capability-linter caveat for a node, or `nil` when the node is fully
+  linter-checked (the default) — or when the introspect view predates the
+  `lint` field (bloccs < 0.11, where the badge stays silent).
+
+  The effect badges show *which* axes a node declared; they can't show that the
+  node's code actually stays inside them. The compile-time linter normally
+  guarantees it, so there is nothing to surface. But a node that opted out
+  (`[lint] effects = "off"`) can reach the world outside its declared effects —
+  the one case where the badges alone are not enough and a human should read the
+  body. A node that allow-listed extra modules has a narrower exception worth a
+  note. Returns the caveat text for those cases.
+  """
+  def lint_warning(node) do
+    case Map.get(node, :lint) do
+      %{enforced: false} ->
+        "linter off — this node can bypass its declared effects; read its code"
+
+      %{enforced: true, allow: [_ | _] = allow} ->
+        "linter allows: " <> Enum.join(allow, ", ")
+
+      _ ->
+        nil
     end
   end
 

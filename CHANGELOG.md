@@ -4,6 +4,20 @@ All notable changes to `bloccs_web` are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-06-25
+
+### Added
+
+- **Capability-linter caveat.** The topology node inspector surfaces a `⚠ lint`
+  caveat for a node that opted out of the compile-time linter
+  (`[lint] effects = "off"`) — the one case where the effect badges aren't
+  enough and the body should be read by a human — and notes any `[lint] allow`
+  exceptions. Reads the node view's new `lint` field (bloccs 0.11). The badge
+  degrades silently against older bloccs, so the requirement floor stays
+  `bloccs ~> 0.8`. Deliberately shows *no* positive "checked" badge on enforced
+  nodes — the affordance flags the residual review, it doesn't invite
+  rubber-stamping.
+
 ## [0.3.0] - 2026-06-08
 
 Now requires `bloccs ~> 0.8`, and surfaces the request/response (0.6/0.7) and DB

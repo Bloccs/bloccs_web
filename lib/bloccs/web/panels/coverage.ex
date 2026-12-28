@@ -91,13 +91,9 @@ defmodule Bloccs.Web.Panels.Coverage do
       <% is_nil(@coverage) or is_nil(@coverage[:json]) -> %>
         <span></span>
       <% Access.enabled?(:trace_export, @features) -> %>
-        <a
-          class="bloccs-btn"
-          download="trace.bloccs-trace"
-          href={"data:application/json;charset=utf-8,#{URI.encode(@coverage.json)}"}
-        >
+        <button class="bloccs-btn" type="button" phx-click="coverage_export">
           Export .bloccs-trace
-        </a>
+        </button>
       <% true -> %>
         <.pro_lock feature={:trace_export} />
     <% end %>

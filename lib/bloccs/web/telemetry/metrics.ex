@@ -23,7 +23,9 @@ defmodule Bloccs.Web.Telemetry.Metrics do
           completed: non_neg_integer(),
           errors: non_neg_integer(),
           events: non_neg_integer(),
-          samples: [{integer(), number()}],
+          samples: :queue.queue(),
+          sample_count: non_neg_integer(),
+          counts: map(),
           state: :idle | :running | :ok | :failed,
           last_at: integer() | nil
         }
@@ -57,17 +59,25 @@ defmodule Bloccs.Web.Telemetry.Metrics do
     update(nodes, node, now, fn m ->
       %{
         m
-        | completed: m.completed + 1,
+        | counts: count(m.counts, now),
+          completed: m.completed + 1,
           errors: m.errors + if(outcome == :failed, do: 1, else: 0),
           state: if(outcome == :failed, do: :failed, else: :ok),
-          samples: add_sample(m.samples, {now, duration_ms})
+          sample_count: min(m.sample_count + 1, @max_samples),
+          samples: add_sample(m.samples, m.sample_count, {now, duration_ms})
       }
     end)
   end
 
   def apply(nodes, {:exception, node}, now) do
     update(nodes, node, now, fn m ->
-      %{m | completed: m.completed + 1, errors: m.errors + 1, state: :failed}
+      %{
+        m
+        | counts: count(m.counts, now),
+          completed: m.completed + 1,
+          errors: m.errors + 1,
+          state: :failed
+      }
     end)
   end
 
@@ -82,8 +92,9 @@ defmodule Bloccs.Web.Telemetry.Metrics do
   def snapshot(nodes, now) do
     views =
       Map.new(nodes, fn {id, m} ->
-        recent = prune(m.samples, now)
-        durations = Enum.map(recent, &elem(&1, 1))
+        recent = prune(:queue.to_list(m.samples), now)
+        series = series(m.counts, now)
+        durations = Enum.map(recent, &elem(&1, 1)) |> Enum.sort()
 
         {id,
          %{
@@ -91,10 +102,10 @@ defmodule Bloccs.Web.Telemetry.Metrics do
            completed: m.completed,
            errors: m.errors,
            error_rate: ratio(m.errors, m.completed),
-           throughput: length(recent) / (@window_ms / 1000),
+           throughput: Enum.sum(series) / (@window_ms / 1000),
            p50: percentile(durations, 0.5),
            p95: percentile(durations, 0.95),
-           series: series(recent, now)
+           series: series
          }}
       end)
 
@@ -103,15 +114,26 @@ defmodule Bloccs.Web.Telemetry.Metrics do
 
   # ---- internals ----
 
-  defp blank, do: %{completed: 0, errors: 0, events: 0, samples: [], state: :idle, last_at: nil}
+  defp blank,
+    do: %{
+      completed: 0,
+      errors: 0,
+      events: 0,
+      samples: :queue.new(),
+      sample_count: 0,
+      counts: %{},
+      state: :idle,
+      last_at: nil
+    }
 
   defp update(nodes, node, now, fun) do
     m = Map.get(nodes, node, blank())
     Map.put(nodes, node, fun.(%{m | last_at: now}))
   end
 
-  defp add_sample(samples, sample) do
-    [sample | samples] |> Enum.take(@max_samples)
+  defp add_sample(samples, count, sample) do
+    samples = if count >= @max_samples, do: :queue.drop(samples), else: samples
+    :queue.in(sample, samples)
   end
 
   defp prune(samples, now) do
@@ -121,16 +143,25 @@ defmodule Bloccs.Web.Telemetry.Metrics do
   # Per-second completion counts across the window (oldest → newest), for a tiny
   # throughput sparkline on the metrics panel.
   @buckets div(@window_ms, 1000)
-  defp series(samples, now) do
-    start = now - @window_ms
+  defp count(counts, now) do
+    sec = Integer.floor_div(now, 1000)
+    key = Integer.mod(sec, @buckets)
 
-    counts =
-      Enum.reduce(samples, %{}, fn {t, _}, acc ->
-        sec = div(t - start, 1000)
-        if sec >= 0 and sec < @buckets, do: Map.update(acc, sec, 1, &(&1 + 1)), else: acc
-      end)
+    case counts[key] do
+      {^sec, n} -> Map.put(counts, key, {sec, n + 1})
+      _ -> Map.put(counts, key, {sec, 1})
+    end
+  end
 
-    for s <- 0..(@buckets - 1), do: Map.get(counts, s, 0)
+  defp series(counts, now) do
+    sec = Integer.floor_div(now, 1000)
+
+    for s <- (sec - @buckets + 1)..sec do
+      case counts[Integer.mod(s, @buckets)] do
+        {^s, n} -> n
+        _ -> 0
+      end
+    end
   end
 
   # A node that finished a while ago settles back to :idle so the graph doesn't
@@ -138,6 +169,9 @@ defmodule Bloccs.Web.Telemetry.Metrics do
   defp decayed_state(%{state: :failed} = m, now) do
     if stale?(m, now), do: :idle, else: :failed
   end
+
+  defp decayed_state(%{state: :running} = m, now),
+    do: if(stale?(m, now), do: :idle, else: :running)
 
   defp decayed_state(%{state: :ok} = m, now) do
     if stale?(m, now), do: :idle, else: :ok
@@ -154,7 +188,7 @@ defmodule Bloccs.Web.Telemetry.Metrics do
   defp percentile([], _q), do: nil
 
   defp percentile(values, q) do
-    sorted = Enum.sort(values)
+    sorted = values
     idx = max(0, round(q * (length(sorted) - 1)))
     Enum.at(sorted, idx)
   end

@@ -1,3 +1,7 @@
+defmodule Bloccs.Web.Test.Restricted do
+  def resolve_features(_), do: [:networks, :topology]
+end
+
 defmodule Bloccs.Web.Test.Router do
   @moduledoc false
   use Phoenix.Router
@@ -14,6 +18,16 @@ defmodule Bloccs.Web.Test.Router do
   scope "/" do
     pipe_through(:browser)
     bloccs_dashboard("/bloccs")
+  end
+
+  scope "/admin", ExampleWeb do
+    pipe_through(:browser)
+
+    bloccs_dashboard("/ops",
+      as: :restricted,
+      resolver: Bloccs.Web.Test.Restricted,
+      live_path: "/socket"
+    )
   end
 end
 

@@ -739,3 +739,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 }
 .hex-glyph--ok .hex-glyph__body { stroke: var(--bloccs-ok); }
 .hex-glyph--failed .hex-glyph__body { stroke: var(--bloccs-fail); }
+
+.bloccs-nav__link { cursor: pointer; }
+.bloccs-chip--reply { color: #2563eb; background: #dbeafe; }
+.bloccs-chip--scope { color: #047857; background: #d1fae5; }
+.bloccs-fxrow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.bloccs-num--live { color: #059669; font-variant-numeric: tabular-nums; }

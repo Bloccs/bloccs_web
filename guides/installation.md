@@ -9,8 +9,8 @@ CSS/JS, so you do **not** need Node, esbuild, or Tailwind in your app.
 # mix.exs
 def deps do
   [
-    {:bloccs, "~> 0.5"},
-    {:bloccs_web, "~> 0.2"}
+    {:bloccs, "~> 0.14.0"},
+    {:bloccs_web, "~> 0.5.0"}
   ]
 end
 ```
@@ -73,7 +73,7 @@ $ mix bloccs.compile my_network
 
 ## Local development of bloccs_web itself
 
-bloccs_web depends on the published `bloccs ~> 0.5`. To develop against an
+bloccs_web depends on the matching `bloccs ~> 0.14.0`. To develop against an
 unreleased bloccs, point the dependency at a local checkout:
 
 ```elixir
@@ -83,3 +83,17 @@ unreleased bloccs, point the dependency at a local checkout:
 The dev-only asset toolchain lives in `assets/`; rebuild the committed bundles
 with `mix assets.build`. CI runs `mix assets.verify` and fails on a stale
 `priv/static`.
+
+## Testing a local candidate
+
+For sibling checkouts, set `export BLOCCS_PATH=../bloccs` before running
+`mix deps.get`, `mix check` and `mix assets.verify`. Unset it before building
+a Hex package. The published dependency must resolve from Hex.
+
+Run `mix run bench/collector.exs` from the repository to exercise collector
+ingress with zero and two local subscribers. Counts cover observed stage
+executions. A collector backlog at the configured threshold (default 20,000)
+sheds samples and emits `[:bloccs_web, :collector, :dropped]`. Tune the
+threshold with `config :bloccs_web, :max_backlog, 20_000`. Concurrent
+emitters can briefly overshoot the threshold. Protect host routes with
+authentication even when you also restrict dashboard features.

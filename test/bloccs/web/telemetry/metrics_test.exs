@@ -51,6 +51,16 @@ defmodule Bloccs.Web.Telemetry.MetricsTest do
     assert c.completed == 1
   end
 
+  test "latency sample size does not cap throughput" do
+    nodes =
+      Enum.reduce(1..10_000, Metrics.new(), fn _, nodes ->
+        Metrics.apply(nodes, {:stop, :busy, 0.1, :ok}, -500)
+      end)
+
+    assert Metrics.snapshot(nodes, 0).nodes.busy.throughput == 1000.0
+    assert Metrics.snapshot(nodes, 11_000).nodes.busy.throughput == 0.0
+  end
+
   test "an empty state snapshots to no nodes" do
     assert %{nodes: nodes} = Metrics.snapshot(Metrics.new(), 0)
     assert nodes == %{}

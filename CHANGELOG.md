@@ -4,6 +4,11 @@ All notable changes to `bloccs_web` are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — release candidate
+
+- Require Elixir 1.18 and bloccs 0.14. Enforce resolver features on the server and isolate subscriptions by network and BEAM node.
+- Support scoped mounts, versioned assets and custom socket paths. Separate throughput counters from latency samples and export traces on demand.
+
 ## [0.4.0] - 2026-06-25
 
 ### Added
@@ -139,3 +144,6 @@ model). Requires `bloccs ~> 0.3`.
 
 [0.2.0]: https://github.com/Bloccs/bloccs_web/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Bloccs/bloccs_web/releases/tag/v0.1.0
+[0.3.0]: https://github.com/Bloccs/bloccs_web/compare/v0.2.0...v0.3.0
+[0.4.0]: https://github.com/Bloccs/bloccs_web/compare/v0.3.0...v0.4.0
+[0.5.0]: https://github.com/Bloccs/bloccs_web/compare/v0.4.0...v0.5.0

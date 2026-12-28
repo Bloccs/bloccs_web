@@ -43,6 +43,10 @@ defmodule Bloccs.Web.Topology.Layout do
   @spec compute(Network.t()) :: t()
   def compute(%Network{nodes: nodes, edges: edges}) do
     ids = Enum.map(nodes, & &1.id)
+
+    edges =
+      Enum.filter(edges, fn %{from: {from, _}, to: {to, _}} -> from in ids and to in ids end)
+
     pairs = edges |> Enum.map(fn %{from: {f, _}, to: {t, _}} -> {f, t} end) |> Enum.uniq()
 
     layers = layer_map(ids, pairs)
@@ -58,8 +62,21 @@ defmodule Bloccs.Web.Topology.Layout do
           %{id: n.id, glyph: n.glyph, kind: n.kind, label: Atom.to_string(n.id), x: x, y: y}
         end),
       edges:
-        Enum.map(pairs, fn {f, t} ->
-          %{from: f, to: t, path: edge_path(coord.(f), coord.(t))}
+        edges
+        |> Enum.group_by(fn %{from: {f, _}, to: {t, _}} -> {f, t} end)
+        |> Enum.sort()
+        |> Enum.flat_map(fn {{f, t}, group} ->
+          for {e, i} <- Enum.with_index(group) do
+            offset = (2 * i + 1 - length(group)) * 6
+
+            %{
+              from: f,
+              to: t,
+              key: {e.from, e.to},
+              id: "#{f}-#{elem(e.from, 1)}-#{t}-#{elem(e.to, 1)}",
+              path: edge_path(coord.(f), coord.(t), offset)
+            }
+          end
         end)
     }
   end
@@ -102,7 +119,9 @@ defmodule Bloccs.Web.Topology.Layout do
     @margin + max_row * @row_h + @label_gap
   end
 
-  defp edge_path({fx, fy}, {tx, ty}) do
+  defp edge_path({fx, fy}, {tx, ty}, offset) do
+    fy = fy + offset
+    ty = ty + offset
     x1 = fx + @half
     x2 = tx - @half
     "M#{x1},#{fy} C#{x1 + @bend},#{fy} #{x2 - @bend},#{ty} #{x2},#{ty}"

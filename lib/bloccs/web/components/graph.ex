@@ -37,7 +37,12 @@ defmodule Bloccs.Web.Components.Graph do
     assigns = assign(assigns, :layout, Layout.compute(assigns.network))
 
     ~H"""
-    <div class="bloccs-graph" id={"graph-#{@network.id}"}>
+    <div class="bloccs-graph" id={"graph-#{@network.id}"} phx-hook="GraphViewport">
+      <div :if={length(@layout.nodes) > 10} role="group" aria-label="Graph controls">
+        <button type="button" data-zoom="0.8" aria-label="Zoom in">+</button>
+        <button type="button" data-zoom="1.25" aria-label="Zoom out">−</button>
+        <button type="button" data-zoom="1">Reset</button>
+      </div>
       <svg
         class="bloccs-graph__svg"
         viewBox={"0 0 #{@layout.width} #{@layout.height}"}
@@ -49,7 +54,7 @@ defmodule Bloccs.Web.Components.Graph do
         <g class="bloccs-graph__edges">
           <path
             :for={e <- @layout.edges}
-            id={"#{@network.id}-#{e.from}-#{e.to}"}
+            id={"#{@network.id}-#{e.id}"}
             class={["bloccs-edge", edge_class(@reached_edges, e), active_class(@active_edges, e)]}
             d={e.path}
             fill="none"
@@ -58,9 +63,9 @@ defmodule Bloccs.Web.Components.Graph do
         <%!-- packets: a dot rides each active edge from source to target --%>
         <g class="bloccs-graph__packets">
           <%= for e <- @layout.edges, active?(@active_edges, e), p <- packets(@rates, e) do %>
-            <circle class="bloccs-packet" r="4">
+            <circle id={"packet-#{@network.id}-#{e.id}-#{p.index}"} class="bloccs-packet" r="4">
               <animateMotion dur={p.dur} begin={p.begin} repeatCount="indefinite" rotate="auto">
-                <mpath href={"##{@network.id}-#{e.from}-#{e.to}"} />
+                <mpath href={"##{@network.id}-#{e.id}"} />
               </animateMotion>
             </circle>
           <% end %>
@@ -125,18 +130,18 @@ defmodule Bloccs.Web.Components.Graph do
 
   defp edge_class(nil, _edge), do: nil
 
-  defp edge_class(reached, %{from: f, to: t}) do
-    if MapSet.member?(reached, {f, t}), do: "bloccs-edge--reached", else: "bloccs-edge--unreached"
+  defp edge_class(reached, %{key: key}) do
+    if MapSet.member?(reached, key), do: "bloccs-edge--reached", else: "bloccs-edge--unreached"
   end
 
   defp active_class(nil, _edge), do: nil
 
-  defp active_class(active, %{from: f, to: t}) do
-    if MapSet.member?(active, {f, t}), do: "bloccs-edge--active", else: nil
+  defp active_class(active, %{key: key}) do
+    if MapSet.member?(active, key), do: "bloccs-edge--active", else: nil
   end
 
   defp active?(nil, _edge), do: false
-  defp active?(active, %{from: f, to: t}), do: MapSet.member?(active, {f, t})
+  defp active?(active, %{key: key}), do: MapSet.member?(active, key)
 
   # One or more packets per active edge, their count and speed scaled by the
   # source node's throughput, staggered so they form a steady stream.
@@ -146,6 +151,7 @@ defmodule Bloccs.Web.Components.Graph do
     dur = Float.round(max(0.9, 2.2 - rate * 0.08), 2)
     spacing = dur / count
 
-    for i <- 0..(count - 1), do: %{dur: "#{dur}s", begin: "#{Float.round(i * spacing, 2)}s"}
+    for i <- 0..(count - 1),
+        do: %{index: i, dur: "#{dur}s", begin: "#{Float.round(i * spacing, 2)}s"}
   end
 end

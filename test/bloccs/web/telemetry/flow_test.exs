@@ -46,11 +46,11 @@ defmodule Bloccs.Web.Telemetry.FlowTest do
 
   test "caps the recent ring" do
     state =
-      Enum.reduce(1..150, Flow.new(), fn i, acc ->
+      Enum.reduce(1..1150, Flow.new(), fn i, acc ->
         Flow.record(acc, ev(:a, {:b, :in}), 1_000 + i)
       end)
 
-    assert length(Flow.snapshot(state, 2_000).events) == 100
+    assert length(Flow.snapshot(state, 2_000).events) == 1000
   end
 
   # A lineage event: msg_id with parents + trace, plus an `at` for ordering.

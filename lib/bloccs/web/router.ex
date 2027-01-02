@@ -27,10 +27,12 @@ defmodule Bloccs.Web.Router do
     * `:resolver` — a module implementing `Bloccs.Web.Resolver`, consulted for
       the current user, access level, and enabled features. Defaults to
       `Bloccs.Web.Access` (everything visible — the free baseline).
-    * `:as` — the route helper name. Defaults to `:bloccs_dashboard`.
+    * `:as` — the route helper name. Use distinct values for multiple mounts.
+    * `:live_session_name` — the LiveView session name. Defaults to `:as`.
+    * `:live_path` — the host LiveSocket path. Defaults to `"/live"`.
     * `:on_mount` — extra `on_mount` hooks appended to the dashboard's own.
 
-  All four panels live under a single `live_session` so navigating between them
+  All five views live under a single `live_session` so navigating between them
   never triggers a full remount.
   """
   defmacro bloccs_dashboard(path, opts \\ []) do
@@ -39,23 +41,27 @@ defmodule Bloccs.Web.Router do
       as = Keyword.get(opts, :as, :bloccs_dashboard)
       extra_on_mount = List.wrap(Keyword.get(opts, :on_mount, []))
 
-      session_args = %{"resolver" => to_string(resolver), "base_path" => path}
+      base = Phoenix.Router.scoped_path(__MODULE__, path)
+      session_args = %{"base_path" => base}
+      live_path = Keyword.get(opts, :live_path, "/live")
 
-      # The dashboard's own precompiled bundles, served from priv/static so the
-      # host needs no Plug.Static config. Inherits the surrounding pipeline.
-      forward "#{path}/assets", Bloccs.Web.Assets
+      scope "/", alias: false, private: %{bloccs_base: base, bloccs_live: live_path} do
+        # The dashboard's own precompiled bundles, served from priv/static so the
+        # host needs no Plug.Static config. Inherits the surrounding pipeline.
+        get "#{path}/assets/:file", Bloccs.Web.Assets, :show, as: nil
 
-      live_session :bloccs_dashboard,
-        session: session_args,
-        root_layout: {Bloccs.Web.Layouts, :root},
-        on_mount: [{Bloccs.Web.DashboardLive, {:resolver, resolver}} | extra_on_mount] do
-        # One LiveView, four actions (oban_web style) — no remount on nav.
-        live "#{path}", Bloccs.Web.DashboardLive, :networks, as: as
-        live "#{path}/networks", Bloccs.Web.DashboardLive, :networks, as: as
-        live "#{path}/networks/:network", Bloccs.Web.DashboardLive, :topology, as: as
-        live "#{path}/networks/:network/messages", Bloccs.Web.DashboardLive, :messages, as: as
-        live "#{path}/networks/:network/metrics", Bloccs.Web.DashboardLive, :metrics, as: as
-        live "#{path}/networks/:network/coverage", Bloccs.Web.DashboardLive, :coverage, as: as
+        live_session Keyword.get(opts, :live_session_name, as),
+          session: session_args,
+          root_layout: {Bloccs.Web.Layouts, :root},
+          on_mount: [{Bloccs.Web.DashboardLive, {:resolver, resolver}} | extra_on_mount] do
+          # One LiveView, four actions (oban_web style) — no remount on nav.
+          live "#{path}", Bloccs.Web.DashboardLive, :networks, as: as
+          live "#{path}/networks", Bloccs.Web.DashboardLive, :networks, as: as
+          live "#{path}/networks/:network", Bloccs.Web.DashboardLive, :topology, as: as
+          live "#{path}/networks/:network/messages", Bloccs.Web.DashboardLive, :messages, as: as
+          live "#{path}/networks/:network/metrics", Bloccs.Web.DashboardLive, :metrics, as: as
+          live "#{path}/networks/:network/coverage", Bloccs.Web.DashboardLive, :coverage, as: as
+        end
       end
     end
   end

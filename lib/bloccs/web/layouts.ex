@@ -20,8 +20,16 @@ defmodule Bloccs.Web.Layouts do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />
         <title>{assigns[:page_title] || "bloccs"}</title>
-        <link rel="stylesheet" href="/bloccs/assets/app.css" />
-        <script defer type="text/javascript" src="/bloccs/assets/app.js">
+        <link
+          rel="stylesheet"
+          href={"#{@conn.private.bloccs_base}/assets/app.css?v=#{Bloccs.Web.Assets.version("app.css")}"}
+        />
+        <script
+          defer
+          type="text/javascript"
+          data-live-path={@conn.private.bloccs_live}
+          src={"#{@conn.private.bloccs_base}/assets/app.js?v=#{Bloccs.Web.Assets.version("app.js")}"}
+        >
         </script>
       </head>
       <body>

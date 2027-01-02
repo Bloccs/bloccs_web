@@ -84,11 +84,12 @@ defmodule Bloccs.Web.Panels.Messages do
           </tr>
         </thead>
         <tbody>
-          <%= for {e, idx} <- Enum.with_index(@events) do %>
+          <%= for e <- @events do %>
             <tr
               class={["bloccs-row", "bloccs-feed__row", same?(e, @selected) && "is-selected"]}
               phx-click="inspect_msg"
-              phx-value-idx={idx}
+              phx-value-msgid={e[:msg_id]}
+              phx-value-to={hop_token(e)}
             >
               <td class="bloccs-feed__time">{time(e.at)}</td>
               <td class="bloccs-feed__edge">{edge(e)}</td>
@@ -107,8 +108,8 @@ defmodule Bloccs.Web.Panels.Messages do
 
       <p :if={@events != [] and not @any_payload} class="bloccs-muted bloccs-hint">
         Payload contents are hidden. Enable capture with
-        <code>config :bloccs, :inspect, enabled: true</code>
-        (bloccs 0.3+).
+        <code>config :bloccs, :inspect, enabled: true, redact: [:token, :password]</code>
+        Configure redaction before capturing sensitive data.
       </p>
 
       <%!-- message inspector: a right-side drawer, so the live feed never pushes it --%>
@@ -172,6 +173,7 @@ defmodule Bloccs.Web.Panels.Messages do
               <span class="bloccs-muted">to</span><code>{to_label(@selected)}</code>
             </div>
             <div class="bloccs-kv">
+              <strong :if={@selected[:reason]}>Failure · {@selected.reason}</strong>
               <span class="bloccs-muted">outcome</span><code>{@selected.outcome}</code>
             </div>
             <div class="bloccs-kv">
@@ -305,7 +307,7 @@ defmodule Bloccs.Web.Panels.Messages do
   defp time(ms) do
     ms
     |> DateTime.from_unix!(:millisecond)
-    |> Calendar.strftime("%H:%M:%S")
+    |> Calendar.strftime("%H:%M:%S UTC")
     |> Kernel.<>("." <> (ms |> rem(1000) |> Integer.to_string() |> String.pad_leading(3, "0")))
   end
 end

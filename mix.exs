@@ -1,14 +1,14 @@
 defmodule Bloccs.Web.MixProject do
   use Mix.Project
 
-  @version "0.4.0"
+  @version "0.5.0"
   @source_url "https://github.com/Bloccs/bloccs_web"
 
   def project do
     [
       app: :bloccs_web,
       version: @version,
-      elixir: "~> 1.16",
+      elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -37,18 +37,11 @@ defmodule Bloccs.Web.MixProject do
 
   defp deps do
     [
-      # The library being observed. Needs bloccs 0.5.0 for per-message lineage in
-      # `[:bloccs, :emit]` (msg_id/parents/trace_id — the Messages journey view)
-      # plus 0.4.0's introspect contract/config (the topology code/primitive
-      # panel). 0.8.0 adds the node view's `reply` flag + per-axis `effect_detail`
-      # (DB scopes / HTTP hosts) the topology renders, and 0.6/0.7's
-      # request/response (`[:bloccs, :request, *]` telemetry + `Collector.stats/0`).
-      # 0.11 adds the node view's `lint` field (capability-linter status) that the
-      # topology inspector surfaces as a caveat on opted-out nodes — the badge
-      # degrades silently on older bloccs, so the floor stays `~> 0.8`.
-      # For local dev against an unreleased bloccs, override with a path
-      # dep: {:bloccs, path: "../bloccs"}
-      {:bloccs, "~> 0.8"},
+      # Integration tests may point at the sibling release candidate.
+      if(System.get_env("BLOCCS_PATH"),
+        do: {:bloccs, path: System.fetch_env!("BLOCCS_PATH")},
+        else: {:bloccs, "~> 0.14.0"}
+      ),
       {:phoenix, "~> 1.7"},
       {:phoenix_live_view, "~> 1.0"},
       {:phoenix_html, "~> 4.1"},

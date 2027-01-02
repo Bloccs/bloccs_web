@@ -26,6 +26,13 @@ defmodule Bloccs.Web.Telemetry.Handler do
     [:bloccs, :node, :skipped],
     [:bloccs, :node, :dropped],
     [:bloccs, :node, :dispatch_error],
+    [:bloccs, :producer, :backpressure],
+    [:bloccs, :producer, :enqueue_lost],
+    [:bloccs, :dispatch, :error],
+    [:bloccs, :join, :timeout],
+    [:bloccs, :join, :deadletter_failed],
+    [:bloccs, :request, :start],
+    [:bloccs, :request, :stop],
     [:bloccs, :emit]
   ]
 
@@ -72,6 +79,15 @@ defmodule Bloccs.Web.Telemetry.Handler do
     end
   end
 
+  def handle([:bloccs, category, kind], _, meta, %{collector: collector}) do
+    if meta[:network] do
+      label = if category == :request and kind == :stop, do: meta[:outcome] || :stop, else: kind
+      Collector.signal(collector, meta.network, {category, label})
+    end
+
+    :ok
+  end
+
   # ---- metrics normalization ----
 
   defp normalize(:start, _measurements, meta), do: {:start, meta.node}
@@ -85,28 +101,38 @@ defmodule Bloccs.Web.Telemetry.Handler do
 
   # ---- flow correlation ----
 
-  defp flow(:start, _measurements, meta, collector, network) do
-    # Aggregate nodes (batch/join) emit but never send `:stop`, so their buffered
-    # emits would never flush. A node's pipeline process only ever runs that one
-    # node, so any buffer still open when the next message starts belongs to the
-    # previous (aggregate) message — flush it now (outcome :ok, no per-message
-    # latency, since an aggregate has none). Transforms delete their buffer on
-    # `:stop`, so there is nothing to flush here for them.
-    flush_orphan(collector, network)
+  defp flow(:start, _measurements, meta, _collector, _network) do
     Process.put(@buf, %{node: meta.node, emits: []})
     :ok
   end
 
   defp flow(:stop, measurements, meta, collector, network) do
-    flush(collector, network, meta.node, meta[:outcome] || :ok, duration_ms(measurements), nil)
+    flush(
+      collector,
+      network,
+      meta.node,
+      meta[:outcome] || :ok,
+      duration_ms(measurements),
+      meta[:reason],
+      meta[:msg_id]
+    )
   end
 
   defp flow(:exception, measurements, meta, collector, network) do
-    flush(collector, network, meta.node, :failed, duration_ms(measurements), meta[:reason])
+    flush(
+      collector,
+      network,
+      meta.node,
+      :failed,
+      duration_ms(measurements),
+      meta[:reason],
+      meta[:msg_id]
+    )
   end
 
   defp flow(kind, _measurements, meta, collector, network)
        when kind in [:dropped, :skipped, :retry, :dispatch_error] do
+    if Process.get(@buf), do: Process.put(@buf, :terminal)
     # No emit, so no descendant lineage — but the input message's id (when the
     # node processes one message) anchors this terminal event in its journey.
     Collector.record_flow(collector, network, %{
@@ -115,7 +141,7 @@ defmodule Bloccs.Web.Telemetry.Handler do
       to: nil,
       outcome: kind,
       duration_ms: nil,
-      reason: nil,
+      reason: safe_reason(meta[:reason]),
       payload: nil,
       msg_id: meta[:msg_id],
       parents: [],
@@ -123,33 +149,16 @@ defmodule Bloccs.Web.Telemetry.Handler do
     })
   end
 
-  # Flush an aggregate node's emits left buffered (no `:stop` arrives for them).
-  defp flush_orphan(collector, network) do
-    case Process.get(@buf) do
-      %{node: node, emits: [_ | _] = emits} ->
-        Process.delete(@buf)
-
-        for emit <- Enum.reverse(emits), target <- targets_or_nil(emit.targets) do
-          Collector.record_flow(collector, network, %{
-            node: node,
-            out_port: emit.port,
-            to: target,
-            outcome: :ok,
-            duration_ms: nil,
-            reason: nil,
-            payload: emit.payload,
-            msg_id: emit.msg_id,
-            parents: emit.parents,
-            trace_id: emit.trace_id
-          })
-        end
-
-      _ ->
-        :ok
+  defp flush(collector, network, node, outcome, duration, reason, msg_id) do
+    if Process.get(@buf) == :terminal do
+      Process.delete(@buf)
+      :ok
+    else
+      do_flush(collector, network, node, outcome, duration, reason, msg_id)
     end
   end
 
-  defp flush(collector, network, node, outcome, duration, reason) do
+  defp do_flush(collector, network, node, outcome, duration, reason, msg_id) do
     emits =
       case Process.get(@buf) do
         %{node: ^node, emits: emits} -> Enum.reverse(emits)
@@ -165,9 +174,9 @@ defmodule Bloccs.Web.Telemetry.Handler do
         to: target,
         outcome: outcome,
         duration_ms: duration,
-        reason: reason,
+        reason: safe_reason(reason),
         payload: emit.payload,
-        msg_id: emit.msg_id,
+        msg_id: emit.msg_id || msg_id,
         parents: emit.parents,
         trace_id: emit.trace_id
       })
@@ -185,6 +194,13 @@ defmodule Bloccs.Web.Telemetry.Handler do
 
   defp targets_or_nil([]), do: [nil]
   defp targets_or_nil(targets), do: targets
+
+  defp safe_reason(nil), do: nil
+  defp safe_reason(%{__exception__: true, __struct__: mod}), do: inspect(mod)
+  defp safe_reason({tag, _, _}) when is_atom(tag), do: Atom.to_string(tag)
+  defp safe_reason({tag, _}) when is_atom(tag), do: Atom.to_string(tag)
+  defp safe_reason(tag) when is_atom(tag), do: Atom.to_string(tag)
+  defp safe_reason(_), do: "failure"
 
   defp duration_ms(%{duration: native}) do
     System.convert_time_unit(native, :native, :microsecond) / 1000

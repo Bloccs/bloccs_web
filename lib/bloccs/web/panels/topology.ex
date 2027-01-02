@@ -366,8 +366,12 @@ defmodule Bloccs.Web.Panels.Topology do
   end
 
   defp active_edges(%{events: events}) when is_list(events) do
-    for %{node: n, to: {tn, _tp}} <- events, reduce: MapSet.new() do
-      acc -> MapSet.put(acc, {n, tn})
+    cutoff = System.system_time(:millisecond) - 2500
+
+    for %{node: n, out_port: port, to: {_, _} = to, at: at} <- events,
+        at >= cutoff,
+        reduce: MapSet.new() do
+      acc -> MapSet.put(acc, {{n, port}, to})
     end
   end
 

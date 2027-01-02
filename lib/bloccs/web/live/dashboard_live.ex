@@ -25,6 +25,7 @@ defmodule Bloccs.Web.DashboardLive do
   socket before any panel renders.
   """
   def on_mount({:resolver, resolver}, _params, session, socket) do
+    Code.ensure_loaded!(resolver)
     user = call_resolver(resolver, :resolve_user, [session], nil)
     access = call_resolver(resolver, :resolve_access, [user], :all)
     features = call_resolver(resolver, :resolve_features, [user], :all)
@@ -37,17 +38,17 @@ defmodule Bloccs.Web.DashboardLive do
       |> Phoenix.Component.assign(:bloccs_features, features)
       |> Phoenix.Component.assign(:base_path, session["base_path"] || "/bloccs")
 
-    case access do
-      {:forbidden, reason} -> {:halt, redirect_forbidden(socket, reason)}
-      _ -> {:cont, socket}
-    end
+    {:cont, socket}
   end
 
   @impl true
   def mount(_params, _session, socket) do
+    if connected?(socket), do: Process.send_after(self(), :refresh, 2000)
+
     {:ok,
      socket
      |> assign(
+       forbidden: false,
        page_title: "bloccs",
        network: nil,
        networks: [],
@@ -68,54 +69,89 @@ defmodule Bloccs.Web.DashboardLive do
      )
      # `.bloccs-trace` has no registered MIME type, so accept :any and validate
      # the contents on load instead of by extension.
-     |> allow_upload(:trace, accept: :any, max_entries: 1)}
+     |> allow_upload(:trace, accept: :any, max_entries: 1, max_file_size: 4_000_000)}
   end
 
   @impl true
+  def handle_info(:refresh, socket) do
+    Process.send_after(self(), :refresh, 2000)
+
+    socket =
+      if socket.assigns.live_action == :networks and not socket.assigns.forbidden do
+        socket |> assign(:now, System.monotonic_time(:millisecond)) |> load_panel(:networks, %{})
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
   def handle_info({:bloccs_frame, network, frame}, socket) do
-    {:noreply, socket |> put_frame(frame) |> update_overview(network, frame: frame)}
+    socket =
+      if socket.assigns.metrics_topic == Collector.topic(network),
+        do: put_frame(socket, frame),
+        else: socket
+
+    {:noreply, update_overview(socket, network, frame: frame)}
   end
 
   def handle_info({:bloccs_flow, network, flow}, socket) do
     # Always fold into the overview stats; freeze the live feed when paused so the
     # user can inspect without rows scrolling away.
     socket = update_overview(socket, network, flow: flow)
-    socket = if socket.assigns.flow_paused, do: socket, else: assign(socket, :flow, flow)
+
+    socket =
+      if socket.assigns.flow_paused or socket.assigns.flow_topic != Collector.flow_topic(network),
+        do: socket,
+        else: assign(socket, :flow, flow)
+
     {:noreply, socket}
   end
 
   @impl true
-  def handle_event("flow_filter", params, socket) do
+  def handle_event(name, params, socket) do
+    a = socket.assigns
+    required = if String.starts_with?(name, "coverage_"), do: :coverage, else: :messages
+
+    if a.bloccs_access == :all and a.live_action == required and a.network != nil and
+         Access.enabled?(required, a.bloccs_features) do
+      event(name, params, socket)
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp event("flow_filter", params, socket) do
     filters = %{node: blank(params["node"]), outcome: blank(params["outcome"])}
     {:noreply, assign(socket, :flow_filters, filters)}
   end
 
-  def handle_event("toggle_pause", _params, socket) do
+  defp event("toggle_pause", _params, socket) do
     {:noreply, assign(socket, :flow_paused, not socket.assigns.flow_paused)}
   end
 
-  def handle_event("close_msg", _params, socket) do
+  defp event("close_msg", _params, socket) do
     {:noreply, deselect(socket)}
   end
 
-  def handle_event("msg_nav", %{"dir" => dir}, socket) do
+  defp event("msg_nav", %{"dir" => dir}, socket) do
     {:noreply, nav_msg(socket, dir)}
   end
 
-  def handle_event("msg_key", %{"key" => "ArrowUp"}, socket),
+  defp event("msg_key", %{"key" => "ArrowUp"}, socket),
     do: {:noreply, nav_msg(socket, "prev")}
 
-  def handle_event("msg_key", %{"key" => "ArrowDown"}, socket),
+  defp event("msg_key", %{"key" => "ArrowDown"}, socket),
     do: {:noreply, nav_msg(socket, "next")}
 
-  def handle_event("msg_key", %{"key" => "Escape"}, socket),
+  defp event("msg_key", %{"key" => "Escape"}, socket),
     do: {:noreply, deselect(socket)}
 
-  def handle_event("msg_key", _params, socket), do: {:noreply, socket}
+  defp event("msg_key", _params, socket), do: {:noreply, socket}
 
-  def handle_event("inspect_msg", %{"idx" => idx}, socket) do
+  defp event("inspect_msg", %{"msgid" => id, "to" => to}, socket) do
     events = Panels.Messages.filtered(socket.assigns.flow.events, socket.assigns.flow_filters)
-    event = Enum.at(events, String.to_integer(idx))
+    event = Panels.Messages.find_hop(events, id, to)
 
     if event && Panels.Messages.same?(event, socket.assigns.selected_msg) do
       {:noreply, deselect(socket)}
@@ -123,44 +159,53 @@ defmodule Bloccs.Web.DashboardLive do
       # Snapshot the message's journey at selection time, so the open drawer
       # persists and navigates stably even as the live feed scrolls it out of
       # the recent ring.
-      journey = if event, do: Flow.journey(events, event[:msg_id]), else: []
+      journey = if event, do: Flow.journey(socket.assigns.flow.events, event[:msg_id]), else: []
       {:noreply, socket |> assign(:selected_msg, event) |> assign(:selected_journey, journey)}
     end
   end
 
   # Re-center the drawer on a specific hop of the open message's journey snapshot.
-  def handle_event("inspect_hop", %{"msgid" => msgid, "to" => to}, socket) do
+  defp event("inspect_hop", %{"msgid" => msgid, "to" => to}, socket) do
     case Panels.Messages.find_hop(socket.assigns.selected_journey, msgid, to) do
       nil -> {:noreply, socket}
       hop -> {:noreply, assign(socket, :selected_msg, hop)}
     end
   end
 
-  @impl true
-  def handle_event("coverage_record", _params, %{assigns: %{network: net}} = socket)
-      when not is_nil(net) do
+  defp event("coverage_record", _params, %{assigns: %{network: net}} = socket)
+       when not is_nil(net) do
+    if rec = socket.assigns.recording, do: Trace.stop(rec)
     recording = Trace.record(net.id)
     {:noreply, assign(socket, :recording, recording)}
   end
 
-  def handle_event("coverage_stop", _params, %{assigns: %{recording: rec}} = socket)
-      when not is_nil(rec) do
+  defp event("coverage_stop", _params, %{assigns: %{recording: rec}} = socket)
+       when not is_nil(rec) do
     events = Trace.stop(rec)
     {:noreply, socket |> assign(:recording, nil) |> put_coverage(events, :recording)}
   end
 
-  def handle_event("coverage_validate", _params, socket), do: {:noreply, socket}
+  defp event("coverage_export", _, socket) do
+    if Access.enabled?(:trace_export, socket.assigns.bloccs_features) and
+         is_binary(get_in(socket.assigns, [:coverage, :json])) do
+      {:noreply, push_event(socket, "bloccs-download", %{json: socket.assigns.coverage.json})}
+    else
+      {:noreply, socket}
+    end
+  end
 
-  def handle_event("coverage_load", _params, socket) do
+  defp event("coverage_validate", _params, socket), do: {:noreply, socket}
+
+  defp event("coverage_load", _params, socket) do
     case consume_uploaded_entries(socket, :trace, fn %{path: path}, _entry ->
            {:ok, Trace.load(path)}
          end) do
       [{:ok, events}] -> {:noreply, put_coverage(socket, events, :trace)}
-      _ -> {:noreply, socket}
+      _ -> {:noreply, put_flash(socket, :error, "Could not read trace")}
     end
   end
 
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
+  defp event(_event, _params, socket), do: {:noreply, socket}
 
   defp deselect(socket),
     do: socket |> assign(:selected_msg, nil) |> assign(:selected_journey, [])
@@ -191,6 +236,32 @@ defmodule Bloccs.Web.DashboardLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
+    a = socket.assigns
+    if a.recording, do: Trace.stop(a.recording)
+    Enum.each(a.overview_ids, &unsubscribe_overview/1)
+
+    for topic <- [a.metrics_topic, a.flow_topic],
+        topic != nil,
+        do: Phoenix.PubSub.unsubscribe(@pubsub, topic)
+
+    allowed = a.bloccs_access == :all and Access.enabled?(a.live_action, a.bloccs_features)
+
+    socket =
+      assign(socket,
+        forbidden: not allowed,
+        overview_ids: [],
+        net_stats: %{},
+        networks: [],
+        network: nil,
+        recording: nil,
+        coverage: nil,
+        metrics_topic: nil,
+        flow_topic: nil,
+        flow: %{events: [], series: [], rate: 0},
+        frame: %{nodes: %{}, updated_at: nil},
+        node_states: %{}
+      )
+
     {:noreply,
      socket
      |> assign(:now, System.monotonic_time(:millisecond))
@@ -204,6 +275,12 @@ defmodule Bloccs.Web.DashboardLive do
   end
 
   @impl true
+  def render(%{forbidden: true} = assigns) do
+    ~H"""
+    <main>Access denied</main>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <div class="bloccs-dashboard" data-access={inspect(@bloccs_access)}>
@@ -215,6 +292,7 @@ defmodule Bloccs.Web.DashboardLive do
       />
 
       <main class="bloccs-panel">
+        <p :if={@flash["error"]} role="alert">{@flash["error"]}</p>
         <.panel_body {assigns} />
       </main>
     </div>
@@ -223,11 +301,18 @@ defmodule Bloccs.Web.DashboardLive do
 
   # ---- data loading per panel ----
 
+  defp load_panel(%{assigns: %{forbidden: true}} = socket, _, _), do: socket
+
   defp load_panel(socket, :networks, _params) do
     networks = Introspect.list_networks()
     # In-flight request/response load per network (Bloccs.call/4 · cast/4),
     # a snapshot at panel load — see `Bloccs.Collector.stats/0`.
-    inflight = Bloccs.Collector.stats().by_network
+    inflight =
+      try do
+        Bloccs.Collector.stats().by_network
+      catch
+        :exit, _ -> %{}
+      end
 
     socket
     |> assign(:networks, networks)
@@ -379,25 +464,17 @@ defmodule Bloccs.Web.DashboardLive do
     assign(socket, :coverage, %{
       report: report,
       source: source,
-      json: encode_trace(events, network.id)
+      json:
+        if(Access.enabled?(:trace_export, socket.assigns.bloccs_features),
+          do: encode_trace(events, network.id)
+        )
     })
   end
 
   defp encode_trace(events, network_id) do
-    path =
-      Path.join(
-        System.tmp_dir!(),
-        "bloccs-#{network_id}-#{System.unique_integer([:positive])}.bloccs-trace"
-      )
-
-    case Trace.dump(events, network_id, path) do
-      :ok ->
-        json = File.read!(path)
-        _ = File.rm(path)
-        json
-
-      _ ->
-        nil
+    case Trace.encode(events, network_id) do
+      {:ok, json} -> json
+      _ -> nil
     end
   end
 
@@ -569,9 +646,5 @@ defmodule Bloccs.Web.DashboardLive do
     else
       default
     end
-  end
-
-  defp redirect_forbidden(socket, _reason) do
-    Phoenix.LiveView.redirect(socket, to: "/")
   end
 end

@@ -4,9 +4,8 @@ defmodule Bloccs.Web.Assets do
   `priv/static/assets`, so the host needs no `Plug.Static` configuration and the
   bundles can't collide with the host's own assets.
 
-  `forward`ed by `bloccs_dashboard/2` at `<path>/assets`, so the filename arrives
-  as the remaining `path_info` segment. A long `cache-control` is safe because
-  the filenames are content-stable per release.
+  The mount serves an allowlisted filename on GET. Only requests carrying
+  the current content version receive long-lived private caching.
   """
 
   @behaviour Plug
@@ -17,6 +16,13 @@ defmodule Bloccs.Web.Assets do
     "mark.svg" => "image/svg+xml"
   }
 
+  def version(file) when is_map_key(@types, file) do
+    Path.join(:code.priv_dir(:bloccs_web), "static/assets/#{file}")
+    |> File.read!()
+    |> :erlang.md5()
+    |> Base.url_encode64(padding: false)
+  end
+
   @impl true
   def init(opts), do: opts
 
@@ -26,14 +32,23 @@ defmodule Bloccs.Web.Assets do
   end
 
   defp serve(conn, file) when is_binary(file) do
-    case Map.fetch(@types, Path.basename(file)) do
+    case Map.fetch(@types, file) do
       {:ok, content_type} ->
         path = Path.join(:code.priv_dir(:bloccs_web), "static/assets/#{Path.basename(file)}")
 
         if File.regular?(path) do
+          conn = Plug.Conn.fetch_query_params(conn)
+
+          cache =
+            if conn.query_params["v"] == version(file),
+              do: "private, max-age=31536000, immutable",
+              else: "private, no-cache"
+
+          # Only these fixed read-only files contain no user data.
           conn
+          |> Plug.Conn.put_private(:plug_skip_csrf_protection, true)
           |> Plug.Conn.put_resp_header("content-type", content_type)
-          |> Plug.Conn.put_resp_header("cache-control", "public, max-age=31536000")
+          |> Plug.Conn.put_resp_header("cache-control", cache)
           |> Plug.Conn.send_file(200, path)
           |> Plug.Conn.halt()
         else

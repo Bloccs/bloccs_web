@@ -60,7 +60,7 @@ defmodule Bloccs.Web.CoverageTest do
     report = Coverage.report(net(), reached)
 
     assert Coverage.reached_nodes(report) == MapSet.new([:a])
-    assert Coverage.reached_edges(report) == MapSet.new([{:a, :b}])
+    assert Coverage.reached_edges(report) == MapSet.new([{{:a, :n}, {:b, :n}}])
 
     states = Coverage.node_states(net(), report)
     assert states[:a] == :ok

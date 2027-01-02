@@ -69,11 +69,11 @@ defmodule Bloccs.Web.Coverage do
   end
 
   @doc "The set of `{from_node, to_node}` pairs for reached edges (for the overlay)."
-  @spec reached_edges(report()) :: MapSet.t({atom(), atom()})
+  @spec reached_edges(report()) :: MapSet.t({{atom(), atom()}, {atom(), atom()}})
   def reached_edges(%{reached: reached}) do
     reached
     |> Enum.flat_map(fn
-      {:edge, {fnode, _}, {tnode, _}} -> [{fnode, tnode}]
+      {:edge, from, to} -> [{from, to}]
       _ -> []
     end)
     |> MapSet.new()

@@ -33,6 +33,12 @@ defmodule Bloccs.Web.Panels.Metrics do
         <span class="bloccs-muted">{header_note(@frame)}</span>
       </header>
 
+      <p
+        :for={{{category, kind}, count} <- Enum.sort(Map.get(@frame, :signals, %{}))}
+        class="bloccs-muted"
+      >
+        {category} · {kind} · {Format.count(count)}
+      </p>
       <table class="bloccs-table bloccs-metrics-table">
         <thead>
           <tr>
@@ -85,7 +91,7 @@ defmodule Bloccs.Web.Panels.Metrics do
         </tbody>
         <tfoot>
           <tr class="bloccs-metrics-total">
-            <td>Total</td>
+            <td>Stage executions/s</td>
             <td></td>
             <td class="bloccs-num">{Format.rate(@totals.throughput)}</td>
             <td></td>
@@ -115,7 +121,7 @@ defmodule Bloccs.Web.Panels.Metrics do
     rows
     |> Enum.map(fn {_n, m} -> (m && Map.get(m, key)) || 0 end)
     |> Enum.max(fn -> 0 end)
-    |> max(1)
+    |> max(0.001)
     |> Kernel.*(1.0)
   end
 

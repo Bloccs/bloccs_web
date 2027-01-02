@@ -9,7 +9,7 @@ defmodule Bloccs.Web.Telemetry.Flow do
   no clock — `now` (ms) is passed in — so it is deterministically testable.
   """
 
-  @max_recent 100
+  @max_recent 1000
   @bucket_window 60
   @keep_seconds 90
 
@@ -35,14 +35,14 @@ defmodule Bloccs.Web.Telemetry.Flow do
           trace_id: pos_integer() | nil
         }
 
-  @type t :: %{recent: [map()], buckets: %{integer() => map()}}
+  @type t :: %{recent: :queue.queue(), size: non_neg_integer(), buckets: %{integer() => map()}}
 
   @spec new() :: t()
-  def new, do: %{recent: [], buckets: %{}}
+  def new, do: %{recent: :queue.new(), size: 0, buckets: %{}}
 
   @spec record(t(), event(), integer()) :: t()
   def record(state, event, now) do
-    sec = div(now, 1000)
+    sec = Integer.floor_div(now, 1000)
     cls = classify(event.outcome)
 
     bucket =
@@ -52,8 +52,13 @@ defmodule Bloccs.Web.Telemetry.Flow do
 
     %{
       state
-      | recent: [Map.put(event, :at, now) | state.recent] |> Enum.take(@max_recent),
-        buckets: state.buckets |> Map.put(sec, bucket) |> prune(sec)
+      | recent:
+          :queue.in(
+            Map.put_new(event, :at, now),
+            if(state.size == @max_recent, do: :queue.drop(state.recent), else: state.recent)
+          ),
+        size: min(state.size + 1, @max_recent),
+        buckets: Map.put(state.buckets, sec, bucket) |> Map.delete(sec - @keep_seconds)
     }
   end
 
@@ -63,7 +68,7 @@ defmodule Bloccs.Web.Telemetry.Flow do
   """
   @spec snapshot(t(), integer()) :: %{events: [map()], series: [map()], rate: non_neg_integer()}
   def snapshot(state, now) do
-    cur = div(now, 1000)
+    cur = Integer.floor_div(now, 1000)
 
     series =
       for s <- (cur - @bucket_window + 1)..cur do
@@ -72,7 +77,7 @@ defmodule Bloccs.Web.Telemetry.Flow do
       end
 
     %{
-      events: state.recent,
+      events: :queue.to_list(state.recent) |> Enum.reverse(),
       series: series,
       rate: state.buckets |> Map.get(cur - 1, %{}) |> total()
     }
@@ -149,5 +154,12 @@ defmodule Bloccs.Web.Telemetry.Flow do
       Map.get(b, :ok, 0) + Map.get(b, :failed, 0) + Map.get(b, :dropped, 0) +
         Map.get(b, :other, 0)
 
-  defp prune(buckets, cur), do: Map.reject(buckets, fn {s, _} -> s < cur - @keep_seconds end)
+  def prune(state, now),
+    do: %{
+      state
+      | buckets:
+          Map.reject(state.buckets, fn {s, _} ->
+            s < Integer.floor_div(now, 1000) - @keep_seconds
+          end)
+    }
 end

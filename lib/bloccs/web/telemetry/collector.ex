@@ -43,12 +43,27 @@ defmodule Bloccs.Web.Telemetry.Collector do
 
   @doc "Cast a normalized metrics event in (called by the telemetry handler)."
   @spec record(pid() | atom(), atom(), Metrics.event()) :: :ok
-  def record(collector, network, event), do: GenServer.cast(collector, {:record, network, event})
+  def record(collector, network, event), do: enqueue(collector, {:record, network, event})
 
   @doc "Cast a flow event in (called by the telemetry handler)."
   @spec record_flow(pid() | atom(), atom(), Flow.event()) :: :ok
   def record_flow(collector, network, event),
-    do: GenServer.cast(collector, {:flow, network, event})
+    do: enqueue(collector, {:flow, network, event})
+
+  def signal(collector, network, key), do: enqueue(collector, {:signal, network, key})
+
+  defp enqueue(collector, {_, network, _} = msg) do
+    pid = GenServer.whereis(collector)
+    max = Application.get_env(:bloccs_web, :max_backlog, 20_000)
+
+    case pid && Process.info(pid, :message_queue_len) do
+      {:message_queue_len, n} when n < max ->
+        GenServer.cast(pid, msg)
+
+      _ ->
+        :telemetry.execute([:bloccs_web, :collector, :dropped], %{count: 1}, %{network: network})
+    end
+  end
 
   @doc "First-paint metrics snapshot for a network (empty frame if unseen)."
   @spec snapshot(atom()) :: frame()
@@ -70,21 +85,47 @@ defmodule Bloccs.Web.Telemetry.Collector do
 
   @impl true
   def init(_opts) do
-    Handler.attach(@handler_id, self())
+    _ = Handler.detach(@handler_id)
+    :ok = Handler.attach(@handler_id, self())
     schedule_tick()
-    {:ok, %{metrics: %{}, flow: %{}}}
+    {:ok, %{metrics: %{}, flow: %{}, signals: %{}, owners: %{}}}
+  end
+
+  defp track(state, network) do
+    if Map.has_key?(state.owners, network) do
+      state
+    else
+      case Bloccs.Discovery.lookup(network) do
+        {:ok, %{pid: pid}} -> put_in(state.owners[network], Process.monitor(pid))
+        :error -> state
+      end
+    end
   end
 
   @impl true
+  def handle_cast({:signal, network, key}, state) do
+    state = track(state, network)
+    signals = Map.update(state.signals[network] || %{}, key, 1, &(&1 + 1))
+    state = put_in(state.signals[network], signals)
+    {:noreply, update_in(state.metrics[network], &(&1 || Metrics.new()))}
+  end
+
   def handle_cast({:record, network, event}, state) do
+    state = track(state, network)
     now = System.monotonic_time(:millisecond)
     metrics = state.metrics |> Map.get(network, Metrics.new()) |> Metrics.apply(event, now)
     {:noreply, put_in(state.metrics[network], metrics)}
   end
 
   def handle_cast({:flow, network, event}, state) do
-    now = System.system_time(:millisecond)
-    flow = state.flow |> Map.get(network, Flow.new()) |> Flow.record(event, now)
+    state = track(state, network)
+    now = System.monotonic_time(:millisecond)
+
+    flow =
+      state.flow
+      |> Map.get(network, Flow.new())
+      |> Flow.record(Map.put(event, :at, System.system_time(:millisecond)), now)
+
     {:noreply, put_in(state.flow[network], flow)}
   end
 
@@ -94,8 +135,11 @@ defmodule Bloccs.Web.Telemetry.Collector do
 
     frame =
       case Map.fetch(state.metrics, network) do
-        {:ok, metrics} -> Metrics.snapshot(metrics, now)
-        :error -> %{nodes: %{}, updated_at: nil}
+        {:ok, metrics} ->
+          Map.put(Metrics.snapshot(metrics, now), :signals, state.signals[network] || %{})
+
+        :error ->
+          %{nodes: %{}, updated_at: nil}
       end
 
     {:reply, frame, state}
@@ -106,21 +150,31 @@ defmodule Bloccs.Web.Telemetry.Collector do
   end
 
   @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, state) do
+    ids = for {id, ^ref} <- state.owners, do: id
+    {:noreply, Map.new(state, fn {k, v} -> {k, Map.drop(v, ids)} end)}
+  end
+
   def handle_info(:tick, state) do
     metrics_now = System.monotonic_time(:millisecond)
 
-    Enum.each(state.metrics, fn {network, metrics} ->
-      frame = Metrics.snapshot(metrics, metrics_now)
-      Phoenix.PubSub.broadcast(@pubsub, topic(network), {:bloccs_frame, network, frame})
-    end)
+    flow = Map.new(state.flow, fn {id, data} -> {id, Flow.prune(data, metrics_now)} end)
+    state = %{state | flow: flow}
 
-    Enum.each(state.flow, fn {network, _flow} ->
-      Phoenix.PubSub.broadcast(
+    for {network, metrics} <- state.metrics, Registry.lookup(@pubsub, topic(network)) != [] do
+      frame =
+        Map.put(Metrics.snapshot(metrics, metrics_now), :signals, state.signals[network] || %{})
+
+      Phoenix.PubSub.local_broadcast(@pubsub, topic(network), {:bloccs_frame, network, frame})
+    end
+
+    for {network, _flow} <- state.flow, Registry.lookup(@pubsub, flow_topic(network)) != [] do
+      Phoenix.PubSub.local_broadcast(
         @pubsub,
         flow_topic(network),
         {:bloccs_flow, network, flow_frame(state, network)}
       )
-    end)
+    end
 
     schedule_tick()
     {:noreply, state}
@@ -133,7 +187,7 @@ defmodule Bloccs.Web.Telemetry.Collector do
   end
 
   defp flow_frame(state, network) do
-    now = System.system_time(:millisecond)
+    now = System.monotonic_time(:millisecond)
 
     case Map.fetch(state.flow, network) do
       {:ok, flow} -> Flow.snapshot(flow, now)
